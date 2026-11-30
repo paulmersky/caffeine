@@ -100,9 +100,10 @@ func ListAnthropicModels(ctx context.Context, apiKey string) ([]string, error) {
 	return out, nil
 }
 
-// ListGeminiModels returns the Gemini models that support generateContent,
-// with the "models/" prefix stripped. Gemma and preview-only variants are
-// included too — the user can pick, we don't gatekeep.
+// ListGeminiModels returns the Gemini models that support generateContent
+// and are usable for a text critique, with the "models/" prefix stripped.
+// Non-text and "deep research" variants are filtered out (see
+// isGeminiTextModel); Gemma and ordinary preview variants are kept.
 func ListGeminiModels(ctx context.Context, apiKey string) ([]string, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("gemini: api key required")
@@ -135,17 +136,39 @@ func ListGeminiModels(ctx context.Context, apiKey string) ([]string, error) {
 			continue
 		}
 		id := strings.TrimPrefix(m.Name, "models/")
-		// Skip image / tts / embedding variants even if they advertise
-		// generateContent — they won't work for a text critique.
-		if strings.Contains(id, "image") || strings.Contains(id, "tts") ||
-			strings.Contains(id, "embedding") || strings.Contains(id, "lyria") ||
-			strings.Contains(id, "banana") {
+		if !isGeminiTextModel(id) {
 			continue
 		}
 		out = append(out, id)
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// isGeminiTextModel reports whether a Gemini model id is usable for a text
+// shot critique. Models are excluded for two reasons even when they
+// advertise generateContent:
+//
+//   - non-text variants (image / tts / embedding / lyria / banana) never
+//     return a usable text completion;
+//   - "deep research" models are billing-only research agents whose
+//     free-tier quota is 0 and whose calls run for minutes, so picking one
+//     for a per-shot critique just yields an immediate HTTP 429. Hiding
+//     them from the picker keeps analysis working on a default key.
+//
+// Preview and Gemma variants are intentionally kept — a paid-tier user may
+// legitimately want a gemini-*-pro-preview model and we don't gatekeep those.
+func isGeminiTextModel(id string) bool {
+	switch {
+	case strings.Contains(id, "image"),
+		strings.Contains(id, "tts"),
+		strings.Contains(id, "embedding"),
+		strings.Contains(id, "lyria"),
+		strings.Contains(id, "banana"),
+		strings.Contains(id, "deep-research"):
+		return false
+	}
+	return true
 }
 
 func contains(ss []string, s string) bool {
